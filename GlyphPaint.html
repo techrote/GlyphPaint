@@ -492,7 +492,7 @@ function GlyphCore(){
   const require=(ok,msg)=>{if(!ok)throw Error(msg)};
   const integer=(v,a,b)=>Number.isInteger(v)&&v>=a&&v<=b;
   const color=v=>typeof v==="string"&&v.length<=64&&(/^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8})$/i.test(v)||/^(rgb|rgba|hsl|hsla)\([0-9.,% +\-\/]+\)$/i.test(v)||/^[a-z]{1,24}$/i.test(v));
-  const glyph=v=>typeof v==="string"&&v.length<=16&&v.length>0&&!/[\x00-\x1f\x7f-\x9f]/.test(v);
+  const glyph=v=>typeof v==="string"&&v.length<=16&&v.length>0&&!/[\x00-\x1f\x7f-\x9f]/.test(v)&&!/[\uD800-\uDFFF]/u.test(v);
   const font=v=>typeof v==="string"&&v.length>0&&v.length<=100&&!/[\x00-\x1f\x7f<>"\\;]/.test(v);
   const base=(fg="#ffffff",bg="#000000")=>({ch:" ",fg,bg,font:"Cascadia Mono",bold:false,italic:false,underline:false});
   const cell=(ch,fg,bg)=>({ch,fg,bg,font:"Cascadia Mono",bold:false,italic:false,underline:false});
@@ -613,7 +613,7 @@ function GlyphCore(){
     }return count;
   }
   function region(d,f,l,rect,operation,dx=0,dy=0){
-    const {x,y,w,h}=rect;require(inside(d,x,y)&&inside(d,x+w-1,y+h-1),"Invalid selection");
+    const {x,y,w,h}=rect;require(integer(w,1,d.cols)&&integer(h,1,d.rows)&&inside(d,x,y)&&inside(d,x+w-1,y+h-1),"Invalid selection");
     const target=d.frames[f].layers[l];if(target.locked)return;
     const src=Array.from({length:h},(_,j)=>Array.from({length:w},(_,i)=>clone(target.cells[(y+j)*d.cols+x+i])));
     if(operation==="move"||operation==="clear")for(let j=0;j<h;j++)for(let i=0;i<w;i++)write(d,f,l,x+i,y+j,null);
@@ -917,7 +917,7 @@ function GlyphWorkstation(C,Tests,GalleryFactory){
   const launch=document.createElement("button");launch.id="openWorkstation";launch.textContent="Workstation";launch.title="Open the experimental layered character-art workstation";document.querySelector(".quick").appendChild(launch);
   const canvas=el("canvas"),overlay=el("overlay"),ctx=canvas.getContext("2d"),ox=overlay.getContext("2d"),CW=10,CH=16;
   const cache=new Map(),dirty=new Set(),HISTORY_BYTES=24*1024*1024,HISTORY_COUNT=24;
-  let d=null,fi=0,li=0,sel=null,selectionStart=null,stroke=null,history=[],future=[],name="untitled",modified=false,scheduled=false,full=true,playing=false,timer=null,importMode="project",lastDraw=0,lastCount=0,lastStroke=0;
+  let d=null,fi=0,li=0,sel=null,selectionStart=null,stroke=null,history=[],future=[],name="untitled",modified=false,scheduled=false,full=true,playing=false,timer=null,importMode="project",lastDraw=0,lastCount=0,lastStroke=0,keyCursor=[0,0];
   const frame=()=>d.frames[fi],layer=()=>frame().layers[li];
   const msg=s=>{el("message").textContent=s};
   const bounded=(value,min,max,fallback)=>{const n=Number(value);return Number.isFinite(n)?Math.min(max,Math.max(min,Math.trunc(n))):fallback};
@@ -930,6 +930,7 @@ function GlyphWorkstation(C,Tests,GalleryFactory){
   function push(stack,item){stack.push(item);trim(stack)}
   function changed(){modified=true;el("title").textContent="* "+name}
   function undoable(fn){
+    if(stroke||selectionStart)throw Error("Finish the current pointer gesture first");
     if(playing)stop();
     const before=saved();
     try{fn();d=C.normalize(d)}catch(e){restore(before);throw e}
@@ -941,7 +942,7 @@ function GlyphWorkstation(C,Tests,GalleryFactory){
   function undo(){if(stroke||!history.length)return;stop();push(future,saved());restore(history.pop());changed();msg("Undo")}
   function redo(){if(stroke||!future.length)return;stop();push(history,saved());restore(future.pop());changed();msg("Redo")}
   function install(doc,label){
-    const normalized=C.normalize(doc);stop();d=normalized;fi=0;li=frame().layers.length-1;sel=null;stroke=null;selectionStart=null;history=[];future=[];name=label;modified=false;el("title").textContent=name;
+    const normalized=C.normalize(doc);stop();d=normalized;fi=0;li=frame().layers.length-1;sel=null;stroke=null;selectionStart=null;keyCursor=[0,0];history=[];future=[];name=label;modified=false;el("title").textContent=name;
     sync();request(true);msg("Opened "+label);
   }
   function legacySnapshot(){return {format:"glyphpaint-v1",cols:state.cols,rows:state.rows,defaultFg:state.defaultFg,defaultBg:state.defaultBg,cells:state.cells.map(deepCell)}}
@@ -950,7 +951,7 @@ function GlyphWorkstation(C,Tests,GalleryFactory){
     if(!d){try{install(legacySnapshot(),"original canvas")}catch(e){install(C.make(),"untitled");msg("Original canvas could not be captured: "+e.message)}}
     root.hidden=false;app.inert=true;setMode();sync();request(true);canvas.focus();
   }
-  function close(){stop();root.hidden=true;app.inert=false;launch.focus()}
+  function close(){if(stroke)finishStroke();selectionStart=null;stop();root.hidden=true;app.inert=false;launch.focus()}
   function confirmReplace(){return !modified||confirm("Replace the modified workstation document? Save v2 first if needed.")}
   function editable(){if(layer().locked){msg("Active layer is locked");return false}return true}
   function option(select,label,v){const item=document.createElement("option");item.textContent=label;item.value=String(v);select.append(item)}
@@ -977,7 +978,7 @@ function GlyphWorkstation(C,Tests,GalleryFactory){
     const slots=d.frames.reduce((n,f)=>n+f.layers.length*d.cols*d.rows,0);
     el("meta").textContent=`${d.cols} × ${d.rows} · frame ${fi+1}/${d.frames.length} · ${slots.toLocaleString()} cell slots`;
     el("selection").textContent=sel?`${sel.w} × ${sel.h} at ${sel.x}, ${sel.y}`:"No region selected";
-    el("render").textContent=`Draw ${lastDraw.toFixed(2)} ms / ${lastCount} cells · stroke ${lastStroke.toFixed(2)} ms`;
+    el("render").textContent=`Draw ${lastDraw.toFixed(2)} ms / ${lastCount} cells · stroke CPU ${lastStroke.toFixed(2)} ms`;
   }
   function resize(){
     const w=d.cols*CW,h=d.rows*CH;
@@ -1011,6 +1012,7 @@ function GlyphWorkstation(C,Tests,GalleryFactory){
     ox.clearRect(0,0,overlay.width,overlay.height);
     if(el("grid").checked){ox.strokeStyle="#9bb6d02b";ox.lineWidth=1;ox.beginPath();for(let x=0;x<=d.cols;x++){ox.moveTo(x*CW+.5,0);ox.lineTo(x*CW+.5,overlay.height)}for(let y=0;y<=d.rows;y++){ox.moveTo(0,y*CH+.5);ox.lineTo(overlay.width,y*CH+.5)}ox.stroke()}
     if(sel){ox.fillStyle="#26b7ef22";ox.fillRect(sel.x*CW,sel.y*CH,sel.w*CW,sel.h*CH);ox.lineWidth=2;ox.strokeStyle="#63e4ff";ox.setLineDash([4,3]);ox.strokeRect(sel.x*CW+1,sel.y*CH+1,sel.w*CW-2,sel.h*CH-2);ox.setLineDash([])}
+    if(document.activeElement===canvas&&!playing){ox.lineWidth=1;ox.strokeStyle="#ffbc70";ox.strokeRect(keyCursor[0]*CW+.5,keyCursor[1]*CH+.5,CW-1,CH-1)}
     meta();
   }
   function render(){
@@ -1031,29 +1033,28 @@ function GlyphWorkstation(C,Tests,GalleryFactory){
   }
   class DirtySeen extends Set{add(i){dirty.add(i);return super.add(i)}}
   function deposit(p){
-    const s=stroke;if(!s)return;
+    const s=stroke;if(!s||!p)return;const t=performance.now();
     const visit=(x,y)=>{if(s.last&&s.last[0]===x&&s.last[1]===y)return;s.last=[x,y];if(s.steps++%s.options.spacing===0)C.stamp(d,fi,li,x,y,s.options,s.seen)};
-    if(s.last)C.line(s.last[0],s.last[1],p[0],p[1],visit);else visit(...p);request();
+    if(s.last)C.line(s.last[0],s.last[1],p[0],p[1],visit);else visit(...p);s.cpu+=performance.now()-t;request();
   }
   function finishStroke(cancel=false){
     if(!stroke)return;
-    const old=stroke;stroke=null;
+    const old=stroke;stroke=null;const endStart=performance.now();
     if(cancel){restore(old.before);msg("Stroke cancelled");return}
-    lastStroke=performance.now()-old.start;
     if(JSON.stringify(d)!==old.before.json){push(history,old.before);future=[];changed()}
-    controls();request();msg("Stroke complete · seed "+old.options.seed);
+    lastStroke=old.cpu+performance.now()-endStart;controls();request();msg("Stroke complete · seed "+old.options.seed);
   }
   canvas.addEventListener("contextmenu",e=>e.preventDefault());
   canvas.addEventListener("pointerdown",e=>{
     if(playing||stroke||selectionStart||e.button>2||e.button===1)return;
-    const p=point(e);if(!p)return;e.preventDefault();canvas.focus();
+    const p=point(e);if(!p)return;e.preventDefault();keyCursor=p;canvas.focus();
     withError(()=>{
       if(value("tool")==="select"){canvas.setPointerCapture(e.pointerId);selectionStart={p,id:e.pointerId};sel=bounds(p,p);drawOverlay();return}
       if(!editable())return;
       const opt=brushOptions(e.button);
       if(opt.mode==="fill"){undoable(()=>C.fill(d,fi,li,...p,opt,value("match")));msg("Filled connected region");return}
       canvas.setPointerCapture(e.pointerId);
-      stroke={before:saved(),options:opt,seen:new DirtySeen(),last:null,steps:0,start:performance.now(),id:e.pointerId};deposit(p);
+      const t=performance.now(),before=saved();stroke={before,options:opt,seen:new DirtySeen(),last:null,steps:0,cpu:performance.now()-t,id:e.pointerId};deposit(p);
     });
   });
   canvas.addEventListener("pointermove",e=>{
@@ -1088,7 +1089,7 @@ function GlyphWorkstation(C,Tests,GalleryFactory){
   function swap(arr,i,j){if(j<0||j>=arr.length)return;[arr[i],arr[j]]=[arr[j],arr[i]]}
   function stop(){playing=false;if(timer!==null){clearTimeout(timer);timer=null}if(d)controls()}
   function play(){
-    if(playing){stop();request(true);return}if(d.frames.length<2||stroke)return;
+    if(playing){stop();sync();request(true);return}if(d.frames.length<2||stroke)return;
     playing=true;controls();const tick=()=>{if(!playing)return;request(true);timer=setTimeout(()=>{fi=(fi+1)%d.frames.length;li=Math.min(li,frame().layers.length-1);sel=null;el("frames").value=String(fi);el("duration").value=String(frame().duration);tick()},frame().duration)};tick();
   }
   function freezePlayback(){if(playing){stop();sync();request(true)}}
@@ -1166,11 +1167,15 @@ function GlyphWorkstation(C,Tests,GalleryFactory){
   on("setDuration",()=>undoable(()=>{frame().duration=num("duration",20,10000,120)}));
   on("play",play);
   on("test",()=>{const r=Tests(C),pass=r.filter(x=>x.pass).length;msg(`${pass}/${r.length} model fixtures passed${pass===r.length?"":" — inspect console"}`);console.table(r)});
+  canvas.addEventListener("focus",()=>{if(d)drawOverlay()});canvas.addEventListener("blur",()=>{if(d)drawOverlay()});
   window.addEventListener("keydown",e=>{
     if(root.hidden)return;
     const input=/^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName||"");
     const key=e.key.toLowerCase(),mod=e.ctrlKey||e.metaKey;
-    if(mod&&key==="s"){e.preventDefault();el("save").click()}
+    const arrows={arrowleft:[-1,0],arrowright:[1,0],arrowup:[0,-1],arrowdown:[0,1]};
+    if(e.target===canvas&&arrows[key]&&!playing&&!stroke){e.preventDefault();const a=arrows[key],p=[bounded(keyCursor[0]+a[0],0,d.cols-1,0),bounded(keyCursor[1]+a[1],0,d.rows-1,0)];if(e.shiftKey){const origin=sel?[sel.x,sel.y]:keyCursor;sel=bounds(origin,p)}keyCursor=p;drawOverlay()}
+    else if(e.target===canvas&&(key==="enter"||key===" ")&&!playing&&!stroke){e.preventDefault();withError(()=>{if(value("tool")==="select"){sel=bounds(keyCursor,keyCursor);drawOverlay();return}if(!editable())return;const o=brushOptions(0);undoable(()=>o.mode==="fill"?C.fill(d,fi,li,...keyCursor,o,value("match")):C.stamp(d,fi,li,...keyCursor,o));msg("Keyboard mark")})}
+    else if(mod&&key==="s"){e.preventDefault();el("save").click()}
     else if(!input&&mod&&key==="z"){e.preventDefault();e.shiftKey?redo():undo()}
     else if(!input&&mod&&key==="y"){e.preventDefault();redo()}
     else if(!input&&key==="delete"){e.preventDefault();withError(()=>regionAction("clear"))}
@@ -1187,7 +1192,7 @@ function GlyphWorkstation(C,Tests,GalleryFactory){
     legacySnapshot,flatten:(f=fi)=>C.flatten(d,f),tests:()=>Tests(C),
     catalogue:()=>C.clone(G.catalog),example:key=>G.create(key),
     png:(f=fi)=>raster(f).toDataURL("image/png"),spritePNG:()=>sprite().toDataURL("image/png"),
-    metrics:()=>({lastDraw,lastCount,lastStroke,history:history.length,future:future.length,fi,li,playing}),
+    metrics:()=>({lastDraw,lastCount,lastStroke,history:history.length,future:future.length,historyBytes:[...history,...future].reduce((n,e)=>n+e.json.length*2,0),documentBytes:d?JSON.stringify(d).length*2:0,fi,li,playing}),
     core:C
   });
 }

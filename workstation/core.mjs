@@ -6,7 +6,7 @@ export default function GlyphCore(){
   const require=(ok,msg)=>{if(!ok)throw Error(msg)};
   const integer=(v,a,b)=>Number.isInteger(v)&&v>=a&&v<=b;
   const color=v=>typeof v==="string"&&v.length<=64&&(/^(#[0-9a-f]{3,4}|#[0-9a-f]{6}|#[0-9a-f]{8})$/i.test(v)||/^(rgb|rgba|hsl|hsla)\([0-9.,% +\-\/]+\)$/i.test(v)||/^[a-z]{1,24}$/i.test(v));
-  const glyph=v=>typeof v==="string"&&v.length<=16&&v.length>0&&!/[\x00-\x1f\x7f-\x9f]/.test(v);
+  const glyph=v=>typeof v==="string"&&v.length<=16&&v.length>0&&!/[\x00-\x1f\x7f-\x9f]/.test(v)&&!/[\uD800-\uDFFF]/u.test(v);
   const font=v=>typeof v==="string"&&v.length>0&&v.length<=100&&!/[\x00-\x1f\x7f<>"\\;]/.test(v);
   const base=(fg="#ffffff",bg="#000000")=>({ch:" ",fg,bg,font:"Cascadia Mono",bold:false,italic:false,underline:false});
   const cell=(ch,fg,bg)=>({ch,fg,bg,font:"Cascadia Mono",bold:false,italic:false,underline:false});
@@ -127,7 +127,7 @@ export default function GlyphCore(){
     }return count;
   }
   function region(d,f,l,rect,operation,dx=0,dy=0){
-    const {x,y,w,h}=rect;require(inside(d,x,y)&&inside(d,x+w-1,y+h-1),"Invalid selection");
+    const {x,y,w,h}=rect;require(integer(w,1,d.cols)&&integer(h,1,d.rows)&&inside(d,x,y)&&inside(d,x+w-1,y+h-1),"Invalid selection");
     const target=d.frames[f].layers[l];if(target.locked)return;
     const src=Array.from({length:h},(_,j)=>Array.from({length:w},(_,i)=>clone(target.cells[(y+j)*d.cols+x+i])));
     if(operation==="move"||operation==="clear")for(let j=0;j<h;j++)for(let i=0;i<w;i++)write(d,f,l,x+i,y+j,null);
