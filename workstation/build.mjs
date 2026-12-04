@@ -1,0 +1,20 @@
+import {readFileSync,writeFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+const base='983880c7d7a05bf639a49db73f1fa3cdb165d436';
+const legacy=execFileSync('git',['show',base+':GlyphPaint.html'],{encoding:'utf8',maxBuffer:4*1024*1024});
+const read=p=>readFileSync('workstation/'+p,'utf8');
+const script=p=>read(p).replace('export default ','');
+const test=read('core.test.mjs');
+const tf=test.slice(test.indexOf('function GlyphTests'),test.indexOf('\nconst results=GlyphTests'));
+const js="/* Embedded experimental workstation: generated from workstation/core.mjs, core.test.mjs, gallery.mjs and ui.mjs. */\n"+script('core.mjs')+'\n'+tf+'\n'+script('gallery.mjs')+'\n'+script('ui.mjs').trimEnd()+'\nGlyphWorkstation(GlyphCore(),GlyphTests,GlyphGallery);\n';
+new Function(js);
+const pos=legacy.lastIndexOf('</body>');
+if(pos<0||!/^<\/body>\s*<\/html>\s*$/.test(legacy.slice(pos)))throw Error('Invalid terminal body marker');
+const injection='<script>\n'+js+'</script>\n';
+const html=legacy.slice(0,pos)+injection+legacy.slice(pos);
+const scripts=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m=>m[1]);
+if(scripts.length!==2)throw Error('Expected exactly two script blocks');
+for(const script of scripts)new Function(script);
+if(scripts[0]!==[...legacy.matchAll(/<script>([\s\S]*?)<\/script>/g)][0][1])throw Error('Legacy script changed');
+if(process.argv.includes('--check')){if(html!==readFileSync('GlyphPaint.html','utf8'))throw Error('Standalone HTML is not reproducible from accepted baseline + workstation sources');console.log('Exact source assembly PASS')}
+else writeFileSync('GlyphPaint.html',html);
