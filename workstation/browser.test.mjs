@@ -162,4 +162,4 @@ try{
   writeFileSync(join(out,'report.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report,null,2));
   await browser.close();rmSync(tmp,{recursive:true,force:true});
 }
-if(rows.some(r=>r.status==='FAIL')||rows.length!==12)process.exitCode=1;
+if(rows.some(r=>r.status==='FAIL')||rows.length!==13)process.exitCode=1;
